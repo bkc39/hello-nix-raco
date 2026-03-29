@@ -1,0 +1,19 @@
+# Racket compiled output
+compiled/
+*.zo
+*.dep
+
+# Nix
+result
+result-*
+
+# Dev shell state
+.racket-user/
+build/
+
+# Editor
+*~
+.#*
+\#*#
+.vscode/
+.idea/
