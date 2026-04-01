@@ -11,6 +11,13 @@ result-*
 .racket-user/
 build/
 
+# Rust
+rust/target/
+
+# Native shared libraries (build artifacts)
+hello-nix-raco/native-libs/*.dylib
+hello-nix-raco/native-libs/*.so
+
 # Editor
 *~
 .#*

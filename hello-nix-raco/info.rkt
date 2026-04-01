@@ -7,3 +7,4 @@
 (define scribblings '())
 (define pkg-desc "Proof of concept: Racket package built with Nix")
 (define pkg-authors '(bkc))
+(define pre-install-collection "private/install-hello-native.rkt")

@@ -4,43 +4,55 @@ Small mixed-language example project with:
 
 - a Racket package under `hello-nix-raco/`
 - a C++26 shared library under `cpp/`
+- a Rust cdylib shared library under `rust/`
 - Nix derivations for each build target
 
 ## Build with Nix
 
-Build the C++ derivation:
-
-```sh
-nix build .#cpp
-```
-
-The shared library will be installed under `result/lib/` along with the public header and exported CMake target files.
-
-Build the Racket derivation:
-
-```sh
-nix build .#racket
-```
-
-That produces the wrapper executable at `result/bin/hello-nix-raco`.
-
-Build the default package:
+Build everything (C++, Rust, Racket):
 
 ```sh
 nix build
 ```
 
-`nix build` currently resolves to the Racket derivation.
+`nix build` resolves to the Racket derivation, which depends on the C++ and Rust derivations. The wrapper executable is at `result/bin/hello-nix-raco`.
 
-## Local C++ Build
+Build individual targets:
 
-Enter the development shell:
+```sh
+nix build .#cpp     # C++ shared library
+nix build .#rust    # Rust shared library
+nix build .#racket  # Racket package (default)
+```
+
+### Copy native libraries for non-Nix use
+
+After building, copy the shared libraries into the Racket package's `native-libs/` directory:
+
+```sh
+nix run .#copy-native-libs
+```
+
+This builds the C++ and Rust libraries (if not cached) and copies the `.dylib`/`.so` files into `hello-nix-raco/native-libs/`. Once populated, `raco setup` and `raco test` work without Nix.
+
+## Nix Development Shell
 
 ```sh
 nix develop
 ```
 
-Configure, build, and run the native test suite:
+The shell installs pinned Racket dependencies into `.racket-user/` on first entry, links the local package, and sets up the C++ and Rust library paths. It also provides cmake, ninja, cargo, rustc, and the `fmt`/`review`/`resyntax` tooling packages.
+
+```sh
+raco test hello-nix-raco/    # run tests
+racket -l hello-nix-raco     # run entry point
+```
+
+## Build without Nix
+
+Requires: cmake, ninja (or make), a C++26 compiler, Rust toolchain, and Racket.
+
+### 1. Build the C++ library
 
 ```sh
 cmake -S cpp -B build/cpp -G Ninja -DBUILD_TESTING=ON
@@ -48,25 +60,30 @@ cmake --build build/cpp
 ctest --test-dir build/cpp --output-on-failure
 ```
 
-## Local Racket Build And Test
-
-Enter the development shell:
+### 2. Build the Rust library
 
 ```sh
-nix develop
+cd rust && cargo build --release && cd ..
 ```
 
-The shell installs the pinned Racket dependencies into `.racket-user/` on first entry and links the local package.
-It also installs the `fmt`, `review`, and `resyntax` tooling packages; `syntax/parse` is already available through Racket's `base` package.
-
-Run the test suite:
+### 3. Copy native libraries
 
 ```sh
+mkdir -p hello-nix-raco/native-libs
+cp build/cpp/libhello_shared.* hello-nix-raco/native-libs/
+cp rust/target/release/libhello_rust.* hello-nix-raco/native-libs/
+```
+
+### 4. Install and test the Racket package
+
+```sh
+raco pkg install --name hello-nix-raco ./hello-nix-raco
 raco test hello-nix-raco/
-```
-
-Run the package entry point:
-
-```sh
 racket -l hello-nix-raco
 ```
+
+## Package distribution (pkgs.racket-lang.org)
+
+Racket's package server points to a git repo. When a user runs `raco pkg install`, Racket clones the repo and runs `raco setup` on their machine -- there is no server-side build. This means native libraries must be present in the repo at clone time.
+
+For single-platform distribution, commit the built `.dylib`/`.so` files in `hello-nix-raco/native-libs/`. For multi-platform support, use platform-specific subdirectories (e.g., `native-libs/aarch64-macosx/`, `native-libs/x86_64-linux/`) and select the right one in the FFI loader at runtime.

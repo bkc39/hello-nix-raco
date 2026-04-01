@@ -43,18 +43,45 @@
             '';
           };
 
+          rust = pkgs.rustPlatform.buildRustPackage {
+            pname = "hello-nix-raco-rust";
+            inherit version;
+            src = ./rust;
+            cargoLock.lockFile = ./rust/Cargo.lock;
+
+            doCheck = true;
+
+            # cargo install doesn't support cdylib crates, so install manually
+            # buildRustPackage uses --target, so the output is under target/<triple>/release/
+            installPhase = let ext = pkgs.stdenv.hostPlatform.extensions.sharedLibrary; in ''
+              runHook preInstall
+              mkdir -p $out/lib
+              find target -name "libhello_rust${ext}" -exec cp {} $out/lib/ \;
+              runHook postInstall
+            '';
+          };
+
           racket = pkgs.stdenv.mkDerivation {
             pname = "hello-nix-raco";
             inherit version;
             src = ./.;
 
             nativeBuildInputs = [ pkgs.racket pkgs.makeWrapper ];
+            buildInputs = [ cpp rust ];
 
             buildPhase = ''
               runHook preBuild
 
               export PLTUSERHOME=$TMPDIR/racket-home
+              export HELLO_NIX_NATIVE_LIB_PATH=${cpp}
+              export HELLO_NIX_RUST_LIB_PATH=${rust}
               mkdir -p $PLTUSERHOME
+
+              # Pre-populate native-libs/ in the writable source copy
+              # so define-runtime-path can find them during testing
+              mkdir -p ./hello-nix-raco/native-libs
+              cp ${cpp}/lib/libhello_shared.* ./hello-nix-raco/native-libs/
+              cp ${rust}/lib/libhello_rust.* ./hello-nix-raco/native-libs/
 
               # Install external dependencies (order: leaf deps first)
               # --name ensures the package is registered under its canonical name
@@ -99,7 +126,7 @@
             doCheck = true;
             checkPhase = ''
               runHook preCheck
-              raco test $src/hello-nix-raco/
+              raco test ./hello-nix-raco/
               runHook postCheck
             '';
 
@@ -119,20 +146,40 @@
               runHook postInstall
             '';
           };
+          copy-native-libs = pkgs.writeShellApplication {
+            name = "copy-native-libs";
+            text = ''
+              DEST="$(pwd)/hello-nix-raco/native-libs"
+              mkdir -p "$DEST"
+              cp -v ${cpp}/lib/libhello_shared.* "$DEST/"
+              cp -v ${rust}/lib/libhello_rust.* "$DEST/"
+              echo "Native libraries copied to $DEST"
+              ls -la "$DEST"
+            '';
+          };
         in
         {
           default = racket;
-          inherit cpp racket;
+          inherit cpp rust racket copy-native-libs;
         });
 
+      apps = forAllSystems (system: {
+        copy-native-libs = {
+          type = "app";
+          program = "${self.packages.${system}.copy-native-libs}/bin/copy-native-libs";
+        };
+      });
+
       checks = forAllSystems (system: {
-        inherit (self.packages.${system}) cpp racket;
+        inherit (self.packages.${system}) cpp rust racket;
       });
 
       devShells = forAllSystems (system:
         let
           pkgs = import nixpkgs { inherit system; };
           deps = import ./nix/deps.nix { inherit pkgs; };
+          cpp = self.packages.${system}.cpp;
+          rust = self.packages.${system}.rust;
         in
         {
           default = pkgs.mkShell {
@@ -141,12 +188,16 @@
               pkgs.gtest
               pkgs.ninja
               pkgs.racket
+              pkgs.rustc
+              pkgs.cargo
               pkgs.stdenv.cc
             ];
 
             shellHook = ''
+              export HELLO_NIX_NATIVE_LIB_PATH="${cpp}"
+              export HELLO_NIX_RUST_LIB_PATH="${rust}"
               export PLTUSERHOME="$PWD/.racket-user"
-              deps_stamp="$PLTUSERHOME/.deps-installed-v2"
+              deps_stamp="$PLTUSERHOME/.deps-installed-v3"
               if [ ! -f "$deps_stamp" ]; then
                 echo "Installing Racket dependencies..."
                 mkdir -p "$PLTUSERHOME"

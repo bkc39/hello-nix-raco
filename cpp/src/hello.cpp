@@ -8,3 +8,9 @@ int print_hello() {
   return 42;
 }
 }  // namespace hello
+
+extern "C" {
+int hello_print_hello(void) {
+  return hello::print_hello();
+}
+}
